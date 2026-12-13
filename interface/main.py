@@ -3,10 +3,9 @@ import logging
 from pathlib import Path
 from time import perf_counter
 
-from PyQt6.QtCore import Qt, QStandardPaths
+from PyQt6.QtCore import QStandardPaths, QThread, pyqtSlot
 from PyQt6.QtWidgets import (
-    QMainWindow, QVBoxLayout, QWidget, QMessageBox, QFileDialog,
-    QProgressDialog, QApplication
+    QMainWindow, QVBoxLayout, QWidget, QMessageBox, QFileDialog
 )
 
 from interface.menu import Menu
@@ -17,13 +16,18 @@ from interface.preview.widget import Preview
 
 from core.identity import Identity
 from core.instances.directory import Directory
+from core.workers.scanner import Scanner, ScanResult
 
 
 class Window(QMainWindow):
     def __init__(self, identity: Identity):
         super().__init__()
+
         self.directory = None
         self.recursive: bool = False
+
+        self.scan_thread: QThread | None = None
+        self.scanner: Scanner | None = None
 
         self.identity = identity
         self.menu = Menu(self)
@@ -95,74 +99,114 @@ class Window(QMainWindow):
     def reload_directory(self):
         self.load_directory(self.directory)
 
+    #
+    #  Load direcory
+    #
+
     def load_directory(self, directory: Directory):
-        start = perf_counter()
-        count = {"image": 0, "video": 0}
+        if self.scan_thread is not None:
+            return
 
-        progress = QProgressDialog(
-            "Loading directory...", "Cancel", 0, 0, self
+        if not directory.is_valid:
+            self.exception(
+                exc=ValueError(f"Invalid directory: {directory.path}"),
+                message=f'«{directory.path}» is not a valid directory and cannot be opened',
+                popup_exc_show=False,
+                crash=False
+            )
+            return
+
+        logging.info(f"Loading folder {directory.path}")
+
+        self.directory = directory
+        self.preview.clear()
+        self.filmstrip.content.clear()
+        self.filmstrip.setUpdatesEnabled(False)
+
+        self.set_loading(True)
+        self.status.showMessage("Loading...")
+
+        self.scan_thread = QThread(self)
+        self.scanner = Scanner(directory, self.recursive)
+
+        self.scanner.moveToThread(self.scan_thread)
+
+        self.scan_thread.started.connect(self.scanner.scan)
+
+        self.scanner.found.connect(self.on_files_found)
+        self.scanner.progress.connect(self.on_scan_progress)
+        self.scanner.completed.connect(self.on_scan_completed)
+        self.scanner.failed.connect(self.on_scan_failed)
+        self.scanner.cancelled.connect(self.on_scan_cancelled)
+        self.scanner.finished.connect(self.scan_thread.quit)
+
+        self.scan_thread.finished.connect(self.scanner.deleteLater)
+        self.scan_thread.finished.connect(self.on_scan_finished)
+        self.scan_thread.finished.connect(self.scan_thread.deleteLater)
+
+        self.scan_thread.start()
+
+
+    def set_loading(self, loading: bool):
+        self.menu.reload_directory.setDisabled(loading)
+        self.menu.load_recursive.setDisabled(loading)
+        self.menu.show_in_explorer.setDisabled(loading)
+
+    @pyqtSlot(list)
+    def on_files_found(self, files: list):
+        for file in files:
+            self.filmstrip.add_item(file)
+
+    @pyqtSlot(int)
+    def on_scan_progress(self, count: int):
+        self.status.showMessage(f"Loading... {count} files")
+
+    @pyqtSlot(object)
+    def on_scan_completed(self, result: ScanResult):
+        self.filter_content()
+
+        self.status.set("path", str(result.directory.path.absolute()))
+        self.status.set("photos", f"Photos: {result.images}")
+        self.status.set("videos", f"Videos: {result.videos}")
+
+        self.status.showMessage(
+            f"Found {result.total} files ({result.elapsed:.3f}s)",
+            msecs=10000
         )
-        progress.setWindowTitle("Loading")
-        progress.setWindowModality(Qt.WindowModality.WindowModal)
-        progress.setMinimumDuration(0)
-        progress.setFixedWidth(350)
-        progress.show()
 
-        QApplication.processEvents()
+        logging.info(
+            f"{result.directory.path}: Ready in {result.elapsed:.3f}s "
+            f"{'(recursive)' if result.recursive else ''}"
+        )
 
-        try:
-            if not directory.is_valid:
-                raise ValueError(f"The selected directory is invalid: {directory.path}")
-            logging.info(f"Loading folder {directory.path}")
+    @pyqtSlot(object)
+    def on_scan_failed(self, error: Exception):
+        self.status.showMessage("Scanning failed", msecs=5000)
 
-            self.directory = directory
-            self.preview.clear()
-            self.filmstrip.content.clear()
-            self.filmstrip.setUpdatesEnabled(False)
+        self.exception(
+            exc=error,
+            message=f'Cannot open the «{self.directory.path}»',
+            popup_exc_show=True,
+            crash=False
+        )
 
-            for file in directory.files(
-                only_media = True, recursive = self.recursive
-            ):
-                logging.debug(f"File: {file.path} ({file.mime})")
+    @pyqtSlot()
+    def on_scan_cancelled(self):
+        self.status.showMessage("Cancelled", msecs=5000)
 
-                self.filmstrip.add_item(file)
-                count["image" if file.is_image else "video"] += 1
+    @pyqtSlot()
+    def on_scan_finished(self):
+        self.scanner = None
+        self.scan_thread = None
 
-                if progress.wasCanceled():
-                    break
+        self.filmstrip.setUpdatesEnabled(True)
+        self.set_loading(False)
 
-                #progress.setLabelText(
-                #    f"Loading directory...\nFound {sum(count.values())} files"
-                #)
-                #QApplication.processEvents()
 
-            self.filter_content()
+    def closeEvent(self, event):
+        if self.scan_thread is not None:
+            self.scan_thread.requestInterruption()
+            self.scan_thread.quit()
+            self.scan_thread.wait()
 
-        except ValueError as error:
-            self.exception(
-                exc = error, message = f'«{directory.path}» is not a valid directory and cannot be opened',
-                popup_exc_show = False, crash = False
-            )
-        except Exception as error:
-            self.exception(
-                exc = error, message = f'Cannot open the «{directory.path}»',
-                popup_exc_show = True, crash = True
-            )
-        finally:
-            logging.info(f"{directory.path}: Ready")
-            self.filmstrip.setUpdatesEnabled(True)
-
-            self.status.showMessage(
-                'Cancelled' if progress.wasCanceled() or not self.directory else
-                f"Found {sum(count.values())} files ({perf_counter() - start:.3f}s)",
-            msecs = 10000)
-            progress.close()
-
-            self.menu.reload_directory.setDisabled(False)
-            self.menu.load_recursive.setDisabled(False)
-            self.menu.show_in_explorer.setDisabled(False)
-
-            if self.directory:
-                self.status.set("path", str(self.directory.path.absolute()))
-                self.status.set("photos", f"Photos: {count.get('image')}")
-                self.status.set("videos", f"Videos: {count.get('video')}")
+        super().closeEvent(event)

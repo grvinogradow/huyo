@@ -132,8 +132,9 @@ def test_toggle_filmstrip(window):
     assert window.filmstrip.isVisible()
 
 
-def test_status(window, directory, media):
+def test_status(qtbot, window, directory, media):
     window.load_directory(directory)
+    qtbot.waitUntil(lambda: window.scan_thread is None, timeout=10000)
 
     photos = len([item for item in media if item.is_image])
     videos = len([item for item in media if item.is_video])
@@ -146,15 +147,18 @@ def test_status(window, directory, media):
     assert window.status.columns["videos"].text() == f"Videos: {videos}"
 
 
-def test_preview_cleared(window, directory, media):
+def test_preview_cleared(qtbot, window, directory, media):
     file = next(item for item in media if item.is_image)
 
     window.load_directory(directory)
+    qtbot.waitUntil(lambda: window.scan_thread is None, timeout=10000)
+
     window.preview.set(file)
 
     assert window.preview.file == file
 
     window.load_directory(directory)
+    qtbot.waitUntil(lambda: window.scan_thread is None, timeout=10000)
 
     assert window.preview.file is None
 

@@ -34,11 +34,13 @@ class Item(QLabel):
         if self.loaded:
             return
 
-        self.loaded = True
-        thumbnail = QPixmap(str(self.file.thumbnail))
+        thumbnail = QPixmap()
+        file = self.file.thumbnail.load()
+        thumbnail.loadFromData(file)
 
         if not thumbnail.isNull():
             self.setPixmap(thumbnail)
+            self.loaded = True
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:

@@ -1,7 +1,8 @@
 av
+filetype
 pillow
+pillow_heif
 platformdirs
 pyqt6
-python-magic
 pytest
 pytest-qt

@@ -2,11 +2,6 @@
 name: Build Huyo
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - VERSION
   workflow_dispatch:
 
 permissions:
@@ -50,21 +45,13 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-            python-version: "3.14"
+          python-version: "3.14"
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
           python -m pip install pyinstaller
-
-      - name: Install macOS dependencies
-        if: runner.os == 'macOS'
-        run: brew install libmagic
-
-      - name: Install Windows dependencies
-        if: runner.os == 'Windows'
-        run: python -m pip install python-magic-bin
 
       - name: Build macOS
         if: runner.os == 'macOS'
@@ -78,8 +65,8 @@ jobs:
             --add-data "VERSION:." \
             --icon "assets/huyo/icons/macos/default.icns" \
             --osx-bundle-identifier "onl.vgr.huyo" \
-            --add-binary "$(brew --prefix libmagic)/lib/libmagic.1.dylib:." \
-            --add-data "$(brew --prefix libmagic)/share/misc/magic.mgc:." \
+            --collect-all pillow_heif \
+            --collect-all rawpy \
             main.py
 
           ditto -c -k --keepParent dist/Huyo.app Huyo-macOS-arm64.zip
@@ -87,7 +74,7 @@ jobs:
       - name: Build Windows
         if: runner.os == 'Windows'
         run: |
-            python -m PyInstaller `
+          python -m PyInstaller `
             --noconfirm `
             --clean `
             --windowed `
@@ -96,10 +83,10 @@ jobs:
             --contents-directory data `
             --add-data "assets:assets" `
             --add-data "VERSION:." `
-            --collect-all magic `
+            --collect-all pillow_heif `
             main.py
 
-            Compress-Archive -Path dist/Huyo -DestinationPath Huyo-Windows-x64.zip
+          Compress-Archive -Path dist/Huyo -DestinationPath Huyo-Windows-x64.zip
 
       - uses: actions/upload-artifact@v4
         with:

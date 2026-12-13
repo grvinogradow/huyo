@@ -2,11 +2,14 @@
 import asyncio, tomllib, argparse, sys
 from pathlib import Path
 from logging import log, INFO
+from pillow_heif import register_heif_opener
 
 from window import Interface
 from core.identity import Identity
 from core.instances.directory import Directory
 from core.logs import Logging
+
+from root import ROOT, BRAND
 
 
 class Main:
@@ -28,16 +31,14 @@ class Main:
 
 if __name__ == "__main__":
     argparser = argparse.ArgumentParser()
-
-    root = Path(__file__).resolve().parent
-    brand = root / "assets" / "huyo"
-    if not brand.exists():
+    register_heif_opener()
+    if not BRAND.exists():
         sys.exit(1)
 
-    with open(brand / "brand.toml", "rb") as branding:
-        with open(root / "VERSION", "r") as version:
+    with open(BRAND / "brand.toml", "rb") as branding:
+        with open(ROOT / "VERSION", "r") as version:
             identity = Identity(
-                PATH = brand,
+                PATH = BRAND,
                 APP_VERSION = version.read(),
                 **tomllib.load(branding)['identity']
             )

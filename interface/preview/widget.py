@@ -31,7 +31,7 @@ class Preview(QWidget):
         self.layout.addWidget(self.tools)
 
     def set(self, file: File | None):
-        logging.debug(f"Set file: {file}")
+        logging.debug(f"Set file: {file.path if file else file}")
         self.file = file
         self.reload()
 
@@ -47,13 +47,15 @@ class Preview(QWidget):
                 self.header.setText("")
                 return
 
-            pixmap = QPixmap(str(self.file.path))
-            if pixmap.isNull():
-                self.content.setText(self.file.name)
-                self.header.setText("This file is not supported by Huyo")
-                return
-
             self.header.setText(self.file.name)
+
+            pixmap = QPixmap()
+            file = self.file.read()
+            pixmap.loadFromData(file)
+
+            if pixmap.isNull():
+                self.content.setText("This file is not supported by Huyo")
+                return
 
             self.content.setPixmap(
                 pixmap.scaled(
@@ -63,6 +65,7 @@ class Preview(QWidget):
                 )
             )
         except Exception as error:
+            self.content.setText("⚠️")
             self.parent.exception(
                 exc = error, message = 'Cannot preview the media',
                 popup_exc_show = True, crash = True

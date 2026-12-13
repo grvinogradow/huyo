@@ -1,5 +1,7 @@
 
-import os, magic, sys, subprocess, av, logging
+
+import filetype, subprocess, av, logging, sys
+
 from functools import cached_property
 from platformdirs import user_cache_path
 from PIL import Image, ImageOps
@@ -7,8 +9,8 @@ from PIL import Image, ImageOps
 from pathlib import Path
 from dataclasses import dataclass, field
 
+from root import ASSETS
 
-THUMBNAIL_SIZE = (86, 62)
 
 @dataclass
 class File:
@@ -16,37 +18,45 @@ class File:
     mime: str = field(init=False)
 
     def __post_init__(self):
-        with self.path.open("rb") as file:
-            self.mime = magic.from_buffer(file.read(8192), mime=True)
+        try:
+            with self.path.open("rb") as file:
+                self.mime = filetype.guess_mime(file.read(261)) or "application/octet-stream"
+        except Exception as error:
+            logging.warning(f"Cannot initialize the file ({self.path}): {error}")
 
         logging.debug(f"{self.name} initialized!")
 
     @cached_property
-    def thumbnail(self) -> Path:
-        path = user_cache_path("Huyo") / f"{self.path.name}.webp"
+    def thumbnail(self, size: tuple[int, int] = (86, 62)) -> Thumbnail:
+        try:
+            path = user_cache_path("Huyo") / f"{self.path.name}.webp"
 
-        if not path.exists():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            image = None
+            if not path.exists():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                image = None
 
-            if self.is_image:
-                with Image.open(self.path) as image:
-                    image = ImageOps.exif_transpose(image)
+                if self.is_image:
+                    with Image.open(self.path) as image:
+                        image = ImageOps.exif_transpose(image)
 
-            if self.is_video:
-                with self.path.open("rb") as file:
-                    with av.open(file) as container:
-                        frame = next(container.decode(video=0), None)
-                        if frame is not None:
-                            image = frame.to_image()
+                if self.is_video:
+                    with self.path.open("rb") as file:
+                        with av.open(file) as container:
+                            frame = next(container.decode(video=0), None)
+                            if frame is not None:
+                                image = frame.to_image()
 
+                if image is None:
+                    return Thumbnail(ASSETS / "blank.webp")
 
-            if image is not None:
                 image = ImageOps.contain(
-                    image, THUMBNAIL_SIZE, Image.Resampling.LANCZOS
+                    image, size, Image.Resampling.LANCZOS
                 )
                 image.save(path, format="WEBP", quality=75, method=0)
-        return path
+        except Exception as error:
+            logging.warning(f"Cannot make a thumbnail from file ({self.path}): {error}")
+            return Thumbnail(ASSETS / "blank.webp")
+        return Thumbnail(path)
 
 
     @cached_property
@@ -67,21 +77,43 @@ class File:
 
 
     def read(self) -> bytes:
-        self.path.read_bytes()
+        try:
+            return self.path.read_bytes()
+        except Exception as error:
+            raise RuntimeError(f"Cannot read the file ({self.path}): {error}")
 
 
-    def open(self) -> int:
+    def open(self) -> None:
         path = self.path.resolve(strict=True)
-        pr = subprocess.run(["open", str(path)], check=True)
-        return pr.returncode
 
-    def in_explorer(self) -> int:
+        if sys.platform == "win32":
+            os.startfile(str(path))
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(path)])
+        elif sys.platform.startswith("linux"):
+            subprocess.Popen(["xdg-open", str(path)])
+        else:
+            raise NotImplementedError(f"Unsupported platform: {sys.platform}")
+
+    def in_explorer(self) -> None:
         path = self.path.resolve(strict=True)
-        pr = subprocess.run(["open", "-R", str(path)], check=True)
-        return pr.returncode
+
+        if sys.platform == "win32":
+            subprocess.Popen(["explorer.exe", "/select,", str(path)])
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", "-R", str(path)])
+        elif sys.platform.startswith("linux"):
+            subprocess.Popen(["xdg-open", str(path.parent)])
+        else:
+            raise NotImplementedError(f"Unsupported platform: {sys.platform}")
 
 
-if __name__ == "__main__":
-    root = Path(__file__).resolve().parents[2]
-    file = File(root / "tests" / "samples" / "01.jpeg")
-    file.open()
+@dataclass
+class Thumbnail:
+    path: Path
+
+    def load(self):
+        try:
+            return self.path.read_bytes()
+        except Exception as error:
+            raise RuntimeError(f"Cannot read the file ({self.path}): {error}")

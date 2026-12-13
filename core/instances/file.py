@@ -1,6 +1,6 @@
 
 
-import filetype, subprocess, av, logging, sys
+import filetype, subprocess, av, logging, sys, os
 
 from functools import cached_property
 from platformdirs import user_cache_path
@@ -23,6 +23,7 @@ class File:
                 self.mime = filetype.guess_mime(file.read(261)) or "application/octet-stream"
         except Exception as error:
             logging.warning(f"Cannot initialize the file ({self.path}): {error}")
+            self.mime = "application/octet-stream"
 
         logging.debug(f"{self.name} initialized!")
 

@@ -40,10 +40,18 @@ def test_preparing(preview, media):
 def test_reload(preview, media):
     assert len(media)
 
-    file = next((item for item in media if item.is_image))
+    file = next(item for item in media if item.name == "sample.jpg")
     preview.set(file)
 
     assert not preview.content.pixmap().isNull()
+
+def test_reload_broken(preview, media):
+    file = next(item for item in media if item.name == "broken.jpg")
+
+    preview.set(file)
+
+    assert preview.content.pixmap().isNull()
+    assert preview.header.text() == file.name
 
 def test_reload_cleared(preview, media):
     assert len(media)

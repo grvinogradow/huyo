@@ -1,5 +1,6 @@
 
 import logging
+from PIL import Image
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QPixmap
@@ -49,9 +50,13 @@ class Preview(QWidget):
 
             self.header.setText(self.file.name)
 
-            pixmap = QPixmap()
-            file = self.file.read()
-            pixmap.loadFromData(file)
+            if self.file.is_video:
+                self.content.setText("This file is not supported by Huyo")
+                return
+
+            with Image.open(self.file.path) as image:
+                image.load()
+                pixmap: QPixmap = image.toqpixmap()
 
             if pixmap.isNull():
                 self.content.setText("This file is not supported by Huyo")
@@ -66,10 +71,8 @@ class Preview(QWidget):
             )
         except Exception as error:
             self.content.setText("⚠️")
-            self.parent.exception(
-                exc = error, message = 'Cannot preview the media',
-                popup_exc_show = True, crash = True
-            )
+            logging.exception(f"Cannot load the file ({self.file.path}): {error}")
+
         logging.info(f"Preview has just been reloaded. File: {self.file.path}")
 
     def resizeEvent(self, event):

@@ -8,6 +8,7 @@ from PyQt6.QtGui import QPainter, QColor, QPolygon
 from PyQt6.QtWidgets import QWidget, QHBoxLayout, QScrollArea, QLabel, QMenu
 
 from core.instances.file import File
+from root import ASSETS
 
 
 class Item(QLabel):
@@ -20,12 +21,14 @@ class Item(QLabel):
         self.file = file
         self.loaded = False
 
+        self.setProperty("highlighted", False)
         self.setFixedSize(96, 72)
 
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(self.file.name)
 
+        self.setTextFormat(Qt.TextFormat.PlainText)
         self.setWordWrap(True)
         self.setText(self.file.name)
 
@@ -35,12 +38,19 @@ class Item(QLabel):
             return
 
         thumbnail = QPixmap()
-        file = self.file.thumbnail.load()
-        thumbnail.loadFromData(file)
+        try:
+            cached = self.file.thumbnail
+            file = cached.load()
+            if not thumbnail.loadFromData(file) and cached.path != ASSETS / "blank.webp":
+                cached.path.unlink(missing_ok=True)
+                thumbnail.loadFromData(self.file.thumbnail.load())
 
-        if not thumbnail.isNull():
-            self.setPixmap(thumbnail)
-            self.loaded = True
+            if not thumbnail.isNull():
+                self.setPixmap(thumbnail)
+        except (OSError, RuntimeError) as error:
+            logging.warning(str(error))
+
+        self.loaded = True
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -49,6 +59,9 @@ class Item(QLabel):
             self.selected.emit(self)
 
     def highlight(self, state=True):
+        if self.property("highlighted") == state:
+            return
+
         self.setProperty("highlighted", state)
         self.style().unpolish(self)
         self.style().polish(self)

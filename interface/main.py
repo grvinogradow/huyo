@@ -1,11 +1,10 @@
 
 import logging
 from pathlib import Path
-from time import perf_counter
 
-from PyQt6.QtCore import QStandardPaths, QThread, pyqtSlot
+from PyQt6.QtCore import QStandardPaths, QThread, Qt, pyqtSlot
 from PyQt6.QtWidgets import (
-    QMainWindow, QVBoxLayout, QWidget, QMessageBox, QFileDialog
+    QApplication, QMainWindow, QVBoxLayout, QWidget, QMessageBox, QFileDialog
 )
 
 from interface.menu import Menu
@@ -16,6 +15,7 @@ from interface.preview.widget import Preview
 
 from core.identity import Identity
 from core.instances.directory import Directory
+from core.instances.file import File
 from core.workers.scanner import Scanner, ScanResult
 
 
@@ -23,15 +23,21 @@ class Window(QMainWindow):
     def __init__(self, identity: Identity):
         super().__init__()
 
-        self.directory = None
+        self.directory: Directory | None = None
+        self.pending_directory: Directory | None = None
         self.recursive: bool = False
 
         self.scan_thread: QThread | None = None
         self.scanner: Scanner | None = None
+        self.scan_result: ScanResult | None = None
+        self.scan_error: Exception | None = None
+        self.cancelling = False
+        self.closing = False
 
         self.identity = identity
         self.menu = Menu(self)
         self.status = StatusBar(self)
+        self.status.cancel.clicked.connect(self.cancel_scan)
 
         self.setMenuBar(self.menu)
 
@@ -76,7 +82,7 @@ class Window(QMainWindow):
     def exception(
         self, exc: Exception, message: str, popup_exc_show: bool = False, crash: bool = False
     ):
-        logging.exception(f"{message} > {exc}")
+        logging.error(f"{message} > {exc}", exc_info=exc)
         QMessageBox.critical(
             None, f"{self.identity.APP_NAME} Diagnostics",
             f"{message}" + (f"\n\nException: {exc}" if popup_exc_show else "")
@@ -97,7 +103,8 @@ class Window(QMainWindow):
             self.load_directory(Directory(Path(directory)))
 
     def reload_directory(self):
-        self.load_directory(self.directory)
+        if self.directory is not None:
+            self.load_directory(self.directory)
 
     #
     #  Load direcory
@@ -107,106 +114,161 @@ class Window(QMainWindow):
         if self.scan_thread is not None:
             return
 
-        if not directory.is_valid:
-            self.exception(
-                exc=ValueError(f"Invalid directory: {directory.path}"),
-                message=f'«{directory.path}» is not a valid directory and cannot be opened',
-                popup_exc_show=False,
-                crash=False
-            )
-            return
-
         logging.info(f"Loading folder {directory.path}")
 
-        self.directory = directory
-        self.preview.clear()
-        self.filmstrip.content.clear()
-        self.filmstrip.setUpdatesEnabled(False)
+        self.pending_directory = directory
 
-        self.set_loading(True)
-        self.status.showMessage("Loading...")
-
-        self.scan_thread = QThread(self)
+        self.scan_thread = QThread(QApplication.instance())
         self.scanner = Scanner(directory, self.recursive)
 
         self.scanner.moveToThread(self.scan_thread)
 
         self.scan_thread.started.connect(self.scanner.scan)
 
+        self.scanner.opened.connect(self.on_scan_opened)
         self.scanner.found.connect(self.on_files_found)
         self.scanner.progress.connect(self.on_scan_progress)
         self.scanner.completed.connect(self.on_scan_completed)
         self.scanner.failed.connect(self.on_scan_failed)
         self.scanner.cancelled.connect(self.on_scan_cancelled)
-        self.scanner.finished.connect(self.scan_thread.quit)
+        self.scanner.finished.connect(self.scan_thread.quit, Qt.ConnectionType.DirectConnection)
 
         self.scan_thread.finished.connect(self.scanner.deleteLater)
         self.scan_thread.finished.connect(self.on_scan_finished)
         self.scan_thread.finished.connect(self.scan_thread.deleteLater)
 
+        self.destroyed.connect(self.scan_thread.requestInterruption)
+        self.destroyed.connect(self.scan_thread.quit)
+
         self.scan_thread.start()
+        self.set_loading(True)
+        self.status.showMessage("Loading...")
 
 
     def set_loading(self, loading: bool):
-        self.menu.reload_directory.setDisabled(loading)
-        self.menu.load_recursive.setDisabled(loading)
-        self.menu.show_in_explorer.setDisabled(loading)
+        self.status.cancel.setVisible(loading)
+        self.status.cancel.setEnabled(loading)
+        self.filmstrip.set_loading(loading)
+        self.menu.open_directory.setDisabled(loading)
+
+        disabled = loading or self.directory is None
+        self.menu.reload_directory.setDisabled(disabled)
+        self.menu.load_recursive.setDisabled(disabled)
+        self.menu.show_in_explorer.setDisabled(disabled)
+
+    def cancel_scan(self):
+        if self.scan_thread is None or self.cancelling:
+            return
+
+        self.cancelling = True
+        self.status.cancel.setDisabled(True)
+        self.scan_thread.requestInterruption()
+        self.status.showMessage("Cancelling...")
+
+    @pyqtSlot()
+    def on_scan_opened(self):
+        if self.pending_directory is None:
+            return
+
+        self.directory = self.pending_directory
+        self.pending_directory = None
+        self.preview.clear()
+        self.filmstrip.content.clear()
+        self.status.set("path", str(self.directory.path.absolute()))
+        self.status.set("photos", "No photos")
+        self.status.set("videos", "No videos")
 
     @pyqtSlot(list)
-    def on_files_found(self, files: list):
-        for file in files:
-            self.filmstrip.add_item(file)
+    def on_files_found(self, files: list[File]):
+        if self.scan_thread is None or self.cancelling or self.scan_error is not None:
+            return
+
+        photos = self.menu.filter_images.isChecked()
+        videos = self.menu.filter_videos.isChecked()
+        try:
+            for file in files:
+                item = self.filmstrip.add_item(file)
+                item.setVisible(photos if file.is_image else videos)
+        except (RuntimeError, ValueError, TypeError, OSError) as error:
+            self.scan_error = error
+            self.scan_thread.requestInterruption()
 
     @pyqtSlot(int)
     def on_scan_progress(self, count: int):
-        self.status.showMessage(f"Loading... {count} files")
+        if self.scan_thread is not None and not self.cancelling and self.scan_error is None:
+            self.status.showMessage(f"Loading... {count} files")
 
     @pyqtSlot(object)
     def on_scan_completed(self, result: ScanResult):
-        self.filter_content()
-
-        self.status.set("path", str(result.directory.path.absolute()))
-        self.status.set("photos", f"Photos: {result.images}")
-        self.status.set("videos", f"Videos: {result.videos}")
-
-        self.status.showMessage(
-            f"Found {result.total} files ({result.elapsed:.3f}s)",
-            msecs=10000
-        )
-
-        logging.info(
-            f"{result.directory.path}: Ready in {result.elapsed:.3f}s "
-            f"{'(recursive)' if result.recursive else ''}"
-        )
+        if not self.cancelling and self.scan_error is None:
+            self.scan_result = result
 
     @pyqtSlot(object)
     def on_scan_failed(self, error: Exception):
-        self.status.showMessage("Scanning failed", msecs=5000)
-
-        self.exception(
-            exc=error,
-            message=f'Cannot open the «{self.directory.path}»',
-            popup_exc_show=True,
-            crash=False
-        )
+        if self.scan_error is None:
+            self.scan_error = error
 
     @pyqtSlot()
     def on_scan_cancelled(self):
-        self.status.showMessage("Cancelled", msecs=5000)
+        if self.scan_error is None:
+            self.cancelling = True
 
     @pyqtSlot()
     def on_scan_finished(self):
+        self.destroyed.disconnect(self.scan_thread.requestInterruption)
+        self.destroyed.disconnect(self.scan_thread.quit)
+
+        result = self.scan_result
+        error = self.scan_error
+        directory = self.pending_directory or self.directory
+        cancelled = self.cancelling
+        if cancelled or error is not None or result is None:
+            if self.pending_directory is None:
+                self.filmstrip.content.clear()
+            elif cancelled:
+                self.on_scan_opened()
+            if cancelled:
+                self.status.showMessage("Cancelled", msecs=5000)
+            else:
+                self.status.showMessage("Scanning failed", msecs=5000)
+        else:
+            self.status.set("photos", f"Photos: {result.images}")
+            self.status.set("videos", f"Videos: {result.videos}")
+            self.status.showMessage(
+                f"Found {result.total} files ({result.elapsed:.3f}s)",
+                msecs=10000
+            )
+
+            logging.info(
+                f"{result.directory.path}: Ready in {result.elapsed:.3f}s "
+                f"{'(recursive)' if result.recursive else ''}"
+            )
+
         self.scanner = None
         self.scan_thread = None
-
-        self.filmstrip.setUpdatesEnabled(True)
+        self.scan_result = None
+        self.scan_error = None
+        self.pending_directory = None
+        self.cancelling = False
         self.set_loading(False)
+
+        if self.closing:
+            self.closing = False
+            self.close()
+        elif error is not None and not cancelled and directory is not None:
+            self.exception(
+                exc=error,
+                message=f'Cannot open the «{directory.path}»',
+                popup_exc_show=True,
+                crash=False
+            )
 
 
     def closeEvent(self, event):
         if self.scan_thread is not None:
-            self.scan_thread.requestInterruption()
-            self.scan_thread.quit()
-            self.scan_thread.wait()
+            self.closing = True
+            self.cancel_scan()
+            event.ignore()
+            return
 
         super().closeEvent(event)

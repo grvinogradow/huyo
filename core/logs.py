@@ -20,25 +20,26 @@ class Logging:
         )
 
         if enable_logs:
-            self.directory.mkdir(exist_ok=True, parents=True)
+            try:
+                self.directory.mkdir(exist_ok=True, parents=True)
 
-            basicConfig(
-                level=INFO,
-                filename=self.directory / "latest.log",
-                filemode="w",
-                encoding="utf-8",
-                format="[%(asctime)s] [%(levelname)s] [%(name)s] %(message)s",
-                datefmt="%Y-%m-%d %H:%M:%S",
-                force=True
-            )
+                basicConfig(
+                    level=INFO,
+                    filename=self.directory / "latest.log",
+                    filemode="w",
+                    encoding="utf-8",
+                    format="[%(asctime)s] [%(levelname)s] [%(name)s] %(message)s",
+                    datefmt="%Y-%m-%d %H:%M:%S",
+                    force=True
+                )
+            except OSError as error:
+                warning(f"Cannot open the log file: {error}")
 
         if handle_crashes:
             self.crashes = self.directory / "crashes" if enable_logs else Path('crashes')
             sys.excepthook = self.crash_handler
 
     def crash_handler(self, exc_type, exc_value, exc_traceback):
-        self.crashes.mkdir(exist_ok=True, parents=True)
-
         now = datetime.now().astimezone()
         timestamp = now.strftime("%Y-%m-%d_%H-%M-%S_%f")
         path = self.crashes / f"{timestamp}.crash"
@@ -56,8 +57,12 @@ class Logging:
         )
 
         try:
-            path.write_text(report, encoding="utf-8")
+            self.crashes.mkdir(exist_ok=True, parents=True)
+            path.write_text(report, encoding="utf-8", errors="backslashreplace")
+        except OSError as error:
+            warning(f"Cannot write the crash report: {error}")
 
+        try:
             critical(
                 "Unhandled exception",
                 exc_info=(exc_type, exc_value, exc_traceback)

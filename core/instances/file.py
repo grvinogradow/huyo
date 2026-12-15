@@ -3,6 +3,8 @@
 import filetype, subprocess, av, logging, sys, os
 
 from functools import cached_property
+from hashlib import sha256
+from tempfile import NamedTemporaryFile
 from platformdirs import user_cache_path
 from PIL import Image, ImageOps
 
@@ -21,16 +23,19 @@ class File:
         try:
             with self.path.open("rb") as file:
                 self.mime = filetype.guess_mime(file.read(261)) or "application/octet-stream"
-        except Exception as error:
+        except (OSError, ValueError, IndexError) as error:
             logging.warning(f"Cannot initialize the file ({self.path}): {error}")
             self.mime = "application/octet-stream"
 
         logging.debug(f"{self.name} initialized!")
 
-    @cached_property
-    def thumbnail(self, size: tuple[int, int] = (86, 62)) -> Thumbnail:
+    @property
+    def thumbnail(self) -> Thumbnail:
+        size = (86, 62)
         try:
-            path = user_cache_path("Huyo") / f"{self.path.name}.webp"
+            stat = self.path.stat()
+            key = os.fsencode(self.path.absolute()) + f":{stat.st_mtime_ns}:{stat.st_size}:{size}".encode()
+            path = user_cache_path("Huyo") / f"{sha256(key).hexdigest()}.webp"
 
             if not path.exists():
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -38,6 +43,7 @@ class File:
 
                 if self.is_image:
                     with Image.open(self.path) as image:
+                        image.thumbnail((max(size), max(size)), Image.Resampling.LANCZOS)
                         image = ImageOps.exif_transpose(image)
 
                 if self.is_video:
@@ -50,10 +56,18 @@ class File:
                 if image is None:
                     return Thumbnail(ASSETS / "blank.webp")
 
-                image = ImageOps.contain(
-                    image, size, Image.Resampling.LANCZOS
-                )
-                image.save(path, format="WEBP", quality=75, method=0)
+                with (
+                    image,
+                    ImageOps.contain(image, size, Image.Resampling.LANCZOS) as thumbnail,
+                    NamedTemporaryFile(dir=path.parent, delete_on_close=False) as file
+                ):
+                    thumbnail.save(file, format="WEBP", quality=75, method=0)
+                    file.close()
+                    try:
+                        Path(file.name).rename(path)
+                    except (FileExistsError, PermissionError):
+                        if not path.is_file():
+                            raise
         except Exception as error:
             logging.warning(f"Cannot make a thumbnail from file ({self.path}): {error}")
             return Thumbnail(ASSETS / "blank.webp")
@@ -80,8 +94,8 @@ class File:
     def read(self) -> bytes:
         try:
             return self.path.read_bytes()
-        except Exception as error:
-            raise RuntimeError(f"Cannot read the file ({self.path}): {error}")
+        except OSError as error:
+            raise RuntimeError(f"Cannot read the file ({self.path}): {error}") from error
 
 
     def open(self) -> None:
@@ -113,8 +127,8 @@ class File:
 class Thumbnail:
     path: Path
 
-    def load(self):
+    def load(self) -> bytes:
         try:
             return self.path.read_bytes()
-        except Exception as error:
-            raise RuntimeError(f"Cannot read the file ({self.path}): {error}")
+        except OSError as error:
+            raise RuntimeError(f"Cannot read the file ({self.path}): {error}") from error

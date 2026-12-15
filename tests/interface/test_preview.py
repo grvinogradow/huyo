@@ -1,6 +1,8 @@
 
 import pytest
 from pathlib import Path
+from PIL import Image
+from unittest.mock import patch
 
 from PyQt6.QtWidgets import QWidget
 
@@ -27,6 +29,7 @@ def preview(qtbot):
 def test_preparing(preview, media):
     assert len(media)
 
+    assert preview.content.text() == "No file to preview"
     assert isinstance(preview.header, Header)
     assert isinstance(preview.content, Content)
     assert isinstance(preview.tools, Tools)
@@ -44,6 +47,36 @@ def test_reload(preview, media):
     preview.set(file)
 
     assert not preview.content.pixmap().isNull()
+
+def test_orientation(preview, tmp_path):
+    path = tmp_path / "portrait.jpg"
+    exif = Image.Exif()
+    exif[274] = 6
+    Image.new("RGB", (40, 20)).save(path, exif=exif)
+
+    preview.set(File(path))
+    pixmap = preview.content.pixmap()
+    assert pixmap.height() > pixmap.width()
+
+
+def test_resize_uses_current_image(qtbot, preview, media):
+    qtbot.addWidget(preview)
+    preview.show()
+    file = next(item for item in media if item.name == "sample.jpg")
+
+    with patch.object(Image, "open", wraps=Image.open) as opened:
+        preview.set(file)
+        preview.resize(780, 400)
+        qtbot.waitUntil(lambda: not preview.resize_timer.isActive())
+        assert not preview.content.pixmap().isNull()
+        opened.assert_called_once()
+
+        preview.resize(800, 450)
+        preview.clear()
+        assert not preview.resize_timer.isActive()
+        assert preview.pixmap.isNull()
+        assert preview.content.text() == "No file to preview"
+
 
 def test_reload_broken(preview, media):
     file = next(item for item in media if item.name == "broken.jpg")

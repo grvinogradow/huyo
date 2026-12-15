@@ -21,6 +21,8 @@ class ScanResult:
 
 
 class Scanner(QObject):
+    BATCH_SIZE = 128
+    opened = pyqtSignal()
     found = pyqtSignal(list)
     progress = pyqtSignal(int)
     completed = pyqtSignal(object)
@@ -39,30 +41,51 @@ class Scanner(QObject):
         start = last_update = perf_counter()
         result = ScanResult(self.directory, self.recursive)
         files = []
+        thread = QThread.currentThread()
 
         try:
+            if thread.isInterruptionRequested():
+                self.cancelled.emit()
+                return
+
+            if not self.directory.is_valid:
+                raise ValueError(f"Invalid directory: {self.directory.path}")
+
+            self.opened.emit()
             for file in self.directory.files(
                 only_media=True,
-                recursive=self.recursive
+                recursive=self.recursive,
+                interrupted=thread.isInterruptionRequested
             ):
-                if QThread.currentThread().isInterruptionRequested():
-                    self.cancelled.emit()
-                    return
-
                 files.append(file)
                 result.images += file.is_image
                 result.videos += file.is_video
+
+                if len(files) >= self.BATCH_SIZE:
+                    self.found.emit(files)
+                    files = []
 
                 if perf_counter() - last_update >= 0.1:
                     self.progress.emit(result.total)
                     last_update = perf_counter()
 
+            if thread.isInterruptionRequested():
+                self.cancelled.emit()
+                return
+
+            if not self.directory.is_valid:
+                raise OSError(f"Directory is no longer available: {self.directory.path}")
+
             result.elapsed = perf_counter() - start
-            self.found.emit(files)
+            if files:
+                self.found.emit(files)
             self.completed.emit(result)
 
         except Exception as error:
-            self.failed.emit(error)
+            if thread.isInterruptionRequested():
+                self.cancelled.emit()
+            else:
+                self.failed.emit(error)
 
         finally:
             self.finished.emit()

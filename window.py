@@ -1,6 +1,7 @@
 
 import sys
 
+from PyQt6 import sip
 from PyQt6.QtCore import QTimer
 from PyQt6.QtGui import QPalette, QColor, QIcon
 from PyQt6.QtWidgets import QApplication
@@ -37,7 +38,14 @@ class Interface:
         #    return
         #try:
             self.gui.show()
-            return self.app.exec()
+            result = self.app.exec()
+
+            thread = self.gui.scan_thread
+            if thread is not None and not sip.isdeleted(thread):
+                thread.requestInterruption()
+                thread.wait()
+
+            return result
         #finally:
         #    database.close()
 

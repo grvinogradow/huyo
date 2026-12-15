@@ -1,20 +1,23 @@
 
 import sys
-from pathlib import Path
+from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import pyqtSignal, QUrl
+from PyQt6.QtCore import QSignalBlocker, pyqtSignal, QUrl
 from PyQt6.QtGui import QAction, QKeySequence, QDesktopServices
 from PyQt6.QtWidgets import (
-    QApplication, QMainWindow, QMenuBar, QFileDialog, QMessageBox
+    QApplication, QMenuBar, QMessageBox
 )
 
 from core.identity import Identity
-from core.instances.directory import Directory
+
+if TYPE_CHECKING:
+    from interface.main import Window
+
 
 class Menu(QMenuBar):
     filter_content = pyqtSignal()
 
-    def __init__(self, window: QMainWindow):
+    def __init__(self, window: Window):
         super().__init__(window)
         self.window = window
         self.identity: Identity = self.window.identity
@@ -44,6 +47,7 @@ class Menu(QMenuBar):
         open_directory = QAction("Open Folder…", self.window)
         open_directory.setShortcut(QKeySequence.StandardKey.Open)
         open_directory.triggered.connect(self.window.select_directory)
+        self.open_directory = open_directory
 
         # Show in Finder/Explorer
 
@@ -54,7 +58,17 @@ class Menu(QMenuBar):
                 self.show_in_explorer = QAction("Show in Explorer", self.window)
             case _:
                 self.show_in_explorer = QAction("Show in File Manager", self.window)
-        self.show_in_explorer.triggered.connect(lambda: self.window.directory.in_explorer())
+
+        def show_in_explorer():
+            if self.window.directory is None:
+                return
+
+            try:
+                self.window.directory.in_explorer(wait=False)
+            except OSError as error:
+                self.window.exception(error, "Cannot show the folder", popup_exc_show=True)
+
+        self.show_in_explorer.triggered.connect(show_in_explorer)
 
         self.reload_directory = QAction("Reload", self.window)
         self.reload_directory.setShortcut(QKeySequence.StandardKey.Refresh)
@@ -97,7 +111,9 @@ class Menu(QMenuBar):
 
         def update_filters():
             if not self.filter_images.isChecked() and not self.filter_videos.isChecked():
-                self.sender().setChecked(True)
+                action = self.sender()
+                with QSignalBlocker(action):
+                    action.setChecked(True)
                 return
 
             self.filter_content.emit()

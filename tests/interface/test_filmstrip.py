@@ -1,5 +1,7 @@
 import pytest
 from pathlib import Path
+from unittest.mock import patch
+from PIL import Image
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QWidget
@@ -56,6 +58,30 @@ def test_adding(filmstrip, media):
     assert {item.file.path for item in children} == {
         file.path for file in media
     }
+
+
+def test_missing_thumbnail(filmstrip, media):
+    item = filmstrip.add_item(media[0])
+    with patch("core.instances.file.Thumbnail.load", side_effect=RuntimeError) as load:
+        item.load_thumbnail()
+        item.load_thumbnail()
+        load.assert_called_once()
+
+    assert item.text() == item.file.name
+
+
+def test_corrupt_thumbnail(filmstrip, media, tmp_path, monkeypatch):
+    monkeypatch.setattr("core.instances.file.user_cache_path", lambda name: tmp_path)
+    file = next(item for item in media if item.name == "sample.jpg")
+    path = file.thumbnail.path
+    assert path.parent == tmp_path
+    path.write_bytes(b"broken")
+
+    item = filmstrip.add_item(file)
+    item.load_thumbnail()
+    assert not item.pixmap().isNull()
+    with Image.open(path) as image:
+        image.load()
 
 
 def test_clearing(populated, qtbot):

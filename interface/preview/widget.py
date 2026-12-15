@@ -1,8 +1,8 @@
 
 import logging
-from PIL import Image
+from PIL import Image, ImageOps
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import QWidget, QVBoxLayout
 
@@ -17,7 +17,11 @@ class Preview(QWidget):
     def __init__(self, parent: QWidget):
         super().__init__()
         self.parent = parent
-        self.file = None
+        self.file: File | None = None
+        self.pixmap = QPixmap()
+        self.resize_timer = QTimer(self)
+        self.resize_timer.setSingleShot(True)
+        self.resize_timer.timeout.connect(self.scale)
 
         self.layout = QVBoxLayout(self)
         self.layout.setSpacing(8)
@@ -30,6 +34,7 @@ class Preview(QWidget):
         self.layout.addWidget(self.header)
         self.layout.addWidget(self.content)
         self.layout.addWidget(self.tools)
+        self.reload()
 
     def set(self, file: File | None):
         logging.debug(f"Set file: {file.path if file else file}")
@@ -39,42 +44,56 @@ class Preview(QWidget):
     def clear(self):
         logging.debug("Preview cleared")
         self.set(None)
-        self.reload()
 
     def reload(self):
+        self.resize_timer.stop()
+        self.pixmap = QPixmap()
+        if not self.file:
+            self.content.setText("No file to preview")
+            self.header.setText("")
+            return
+
+        self.header.setText(self.file.name)
+
+        if self.file.is_video:
+            self.content.setText("This file is not supported by Huyo")
+            return
+
         try:
-            if not self.file:
-                self.content.setText("No file to preview")
-                self.header.setText("")
-                return
-
-            self.header.setText(self.file.name)
-
-            if self.file.is_video:
-                self.content.setText("This file is not supported by Huyo")
-                return
-
             with Image.open(self.file.path) as image:
-                image.load()
-                pixmap: QPixmap = image.toqpixmap()
-
-            if pixmap.isNull():
-                self.content.setText("This file is not supported by Huyo")
-                return
-
-            self.content.setPixmap(
-                pixmap.scaled(
-                    self.content.size(),
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation
-                )
-            )
+                size = self.screen().size().expandedTo(self.content.size())
+                side = max(size.width(), size.height())
+                image.thumbnail((side, side), Image.Resampling.LANCZOS)
+                ImageOps.exif_transpose(image, in_place=True)
+                if image.mode in ("CMYK", "LA", "PA", "P", "I", "F"):
+                    image = image.convert("RGBA")
+                self.pixmap = image.toqpixmap()
         except Exception as error:
             self.content.setText("⚠️")
             logging.exception(f"Cannot load the file ({self.file.path}): {error}")
+            return
 
+        if self.pixmap.isNull():
+            self.content.setText("This file is not supported by Huyo")
+            return
+
+        self.scale()
         logging.info(f"Preview has just been reloaded. File: {self.file.path}")
+
+    def scale(self):
+        if self.pixmap.isNull() or self.content.size().isEmpty():
+            self.content.clear()
+            return
+
+        self.content.setPixmap(
+            self.pixmap.scaled(
+                self.content.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation
+            )
+        )
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.reload()
+        if not self.pixmap.isNull():
+            self.resize_timer.start(100)

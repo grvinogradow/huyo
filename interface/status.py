@@ -1,7 +1,7 @@
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QMainWindow, QLabel, QStatusBar, QSizePolicy
+    QMainWindow, QLabel, QStatusBar, QSizePolicy, QPushButton
 )
 
 
@@ -10,6 +10,10 @@ class StatusBar(QStatusBar):
         super().__init__(window)
         window.setStatusBar(self)
         self.sep = "|"
+
+        self.cancel = QPushButton("Cancel")
+        self.cancel.hide()
+        self.addPermanentWidget(self.cancel)
 
         self.columns = {
             "path": ElidedLabel("The folder is not selected"),
@@ -23,13 +27,20 @@ class StatusBar(QStatusBar):
             if index < len(self.columns):
                 self.addPermanentWidget(QLabel(self.sep))
 
+        self.messageChanged.connect(self.update_path_width)
+
     def set(self, column: str, value: str):
         if column in self.columns:
-            self.columns.get(column).setText(value)
+            self.columns[column].setText(value)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.columns["path"].setMaximumWidth(self.width() // 2)
+        self.update_path_width()
+
+    def update_path_width(self):
+        width = self.width() - self.minimumSizeHint().width()
+        width -= self.fontMetrics().horizontalAdvance(self.currentMessage())
+        self.columns["path"].setMaximumWidth(max(0, min(self.width() // 2, width - 2 * self.layout().spacing())))
 
 
 class ElidedLabel(QLabel):
@@ -39,6 +50,7 @@ class ElidedLabel(QLabel):
             QSizePolicy.Policy.Ignored,
             QSizePolicy.Policy.Preferred
         )
+        self.setTextFormat(Qt.TextFormat.PlainText)
         self.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.setText(text)
 

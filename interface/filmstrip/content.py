@@ -13,6 +13,7 @@ class Content(QHBoxLayout):
     def __init__(self, parent: QWidget):
         super().__init__()
 
+        self.current: Item | None = None
         self.parent = parent
         self.parent.setLayout(self)
 
@@ -24,13 +25,13 @@ class Content(QHBoxLayout):
 
 
     def clear(self):
+        self.current = None
         while self.count():
-            item = self.takeAt(0)
+            item = self.takeAt(self.count() - 1)
             widget = item.widget()
 
             if widget is not None:
                 widget.hide()
-                widget.setParent(None)
                 widget.deleteLater()
 
     def add(self, item: Item):

@@ -8,6 +8,7 @@ class Header(QLabel):
     def __init__(self):
         super().__init__()
 
+        self.setTextFormat(Qt.TextFormat.PlainText)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setSizePolicy(
             QSizePolicy.Policy.Ignored,

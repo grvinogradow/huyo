@@ -19,7 +19,7 @@ class Main:
             identity = self.identity
         )
 
-    async def start(self, directory: Directory | None = None):
+    async def start(self, directory: str | None = None):
         if directory:
             self.interface.open_directory(
                 Directory(Path(directory))
@@ -39,7 +39,7 @@ if __name__ == "__main__":
         with open(ROOT / "VERSION", "r") as version:
             identity = Identity(
                 PATH = BRAND,
-                APP_VERSION = version.read(),
+                APP_VERSION = version.read().strip(),
                 **tomllib.load(branding)['identity']
             )
     logging = Logging(identity = identity)
